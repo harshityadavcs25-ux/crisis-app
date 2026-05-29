@@ -26,6 +26,7 @@ import app.crisis.R
 import app.crisis.feature.chat.ChatScreen
 import app.crisis.feature.downloads.DownloadsScreen
 import app.crisis.feature.map.MapScreen
+import android.net.Uri
 import app.crisis.feature.settings.SettingsScreen
 
 private enum class Tab(
@@ -40,7 +41,8 @@ private enum class Tab(
 }
 
 @Composable
-fun CrisisNavHost() {
+fun CrisisNavHost(initialShareUris: List<Uri> = emptyList()) {
+    val startDest = if (initialShareUris.isNotEmpty()) Tab.Chat.route else Tab.Map.route
     val controller = rememberNavController()
     val backStack by controller.currentBackStackEntryAsState()
     val currentRoute = backStack?.destination?.route
@@ -73,7 +75,7 @@ fun CrisisNavHost() {
     ) { padding ->
         NavHost(
             navController = controller,
-            startDestination = Tab.Map.route,
+            startDestination = startDest,
             modifier = Modifier.padding(padding),
         ) {
             composable(Tab.Map.route) { MapScreen() }
