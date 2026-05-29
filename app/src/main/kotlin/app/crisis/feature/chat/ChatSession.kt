@@ -17,7 +17,15 @@ fun buildMultimodalContents(text: String, attachments: List<Attachment>): List<C
         when (att) {
             is Attachment.Image -> parts.add(ContentPart("image", att.path))
             is Attachment.Audio -> parts.add(ContentPart("audio", att.path))
-            is Attachment.Document -> parts.add(ContentPart("image", att.path))
+            is Attachment.Document -> {
+                val ext = att.path.substringAfterLast('.', "").lowercase()
+                if (ext == "txt" || ext == "md") {
+                    val text = java.io.File(att.path).readText()
+                    parts.add(ContentPart("text", text))
+                } else {
+                    parts.add(ContentPart("image", att.path))
+                }
+            }
         }
     }
     if (text.isNotBlank()) {

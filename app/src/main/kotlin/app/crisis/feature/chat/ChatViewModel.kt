@@ -102,6 +102,25 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
         currentJob = viewModelScope.launch(Dispatchers.IO) {
             try {
+                // Pre-process Document attachments: render PDF pages as JPEGs so
+                // LiteRT-LM receives image files it can decode (not raw PDFs).
+                val processedAttachments = attachments.flatMap { att ->
+                    when (att) {
+                        is Attachment.Document -> {
+                            val file = File(att.path)
+                            if (file.extension.equals("pdf", ignoreCase = true)) {
+                                PdfPageRenderer.renderPages(getApplication(), file).map { pagePath ->
+                                    Attachment.Image(uri = Uri.fromFile(File(pagePath)), path = pagePath)
+                                }
+                            } else {
+                                // Text files: pass content as text, not as image
+                                listOf(att)
+                            }
+                        }
+                        else -> listOf(att)
+                    }
+                }
+
                 // Test seam: instrumented tests can inject a fake stream provider so
                 // the streaming UI pipeline can be verified without a real model.
                 val override = LlmRuntime.streamOverride
@@ -136,7 +155,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 ).also { session = it }
 
                 val builder = StringBuilder()
-                s.stream(trimmed, attachments).collect { chunk ->
+                s.stream(trimmed, processedAttachments).collect { chunk ->
                     builder.append(chunk)
                     val msgs = _state.value.messages.toMutableList()
                     val lastIdx = msgs.lastIndex
@@ -165,9 +184,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 val msg = e.message.orEmpty()
                 val cls = e.javaClass.name
                 val isInitFailure = msg.contains("initialize", ignoreCase = true) ||
-                    msg.contains("model", ignoreCase = true) ||
-                    cls.contains("litertlm", ignoreCase = true) ||
-                    cls.contains("litert", ignoreCase = true)
+                    (msg.contains("model", ignoreCase = true) && !msg.contains("image", ignoreCase = true)) ||
+                    e is ModelMissingException
                 _state.value = _state.value.copy(
                     busy = false,
                     error = e.message ?: e.javaClass.simpleName,
