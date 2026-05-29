@@ -143,7 +143,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     }
 }
 
-data class Message(val role: Role, val text: String, val inProgress: Boolean = false)
+data class Message(val role: Role, val text: String, val attachments: List<Attachment> = emptyList(), val inProgress: Boolean = false)
 enum class Role { User, Assistant }
 
 data class ChatUiState(
