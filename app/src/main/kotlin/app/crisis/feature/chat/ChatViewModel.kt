@@ -1,6 +1,9 @@
 package app.crisis.feature.chat
 
+import android.annotation.SuppressLint
 import android.app.Application
+import android.content.Context
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import app.crisis.data.Settings
@@ -11,6 +14,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import java.io.File
 
 class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
@@ -26,23 +30,74 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     private var currentJob: Job? = null
     private var session: ChatSession? = null
 
+    private val audioRecorder = AudioRecorder(app)
+    val recordingState: StateFlow<RecordingState> = audioRecorder.state
+
     fun refreshModelPresence() {
         _state.value = _state.value.copy(modelReady = LlmRuntime.hasModelOnDisk())
     }
 
+    fun addAttachment(attachment: Attachment) {
+        val current = _state.value.pendingAttachments
+        if (current.size >= AttachmentUtils.MAX_ATTACHMENTS) return
+        _state.value = _state.value.copy(pendingAttachments = current + attachment)
+    }
+
+    fun removeAttachment(index: Int) {
+        val current = _state.value.pendingAttachments.toMutableList()
+        if (index in current.indices) current.removeAt(index)
+        _state.value = _state.value.copy(pendingAttachments = current)
+    }
+
+    fun clearAttachments() {
+        _state.value = _state.value.copy(pendingAttachments = emptyList())
+    }
+
+    @SuppressLint("MissingPermission")
+    fun startRecording() {
+        _state.value = _state.value.copy(isRecording = true)
+        viewModelScope.launch(Dispatchers.IO) {
+            audioRecorder.start()
+        }
+    }
+
+    fun stopRecording() {
+        audioRecorder.stop()
+        val recState = audioRecorder.state.value
+        if (recState is RecordingState.Done) {
+            addAttachment(
+                Attachment.Audio(
+                    uri = Uri.fromFile(File(recState.path)),
+                    path = recState.path,
+                    durationMs = recState.durationMs,
+                )
+            )
+        }
+        audioRecorder.reset()
+        _state.value = _state.value.copy(isRecording = false)
+    }
+
+    fun cancelRecording() {
+        audioRecorder.cancel()
+        _state.value = _state.value.copy(isRecording = false)
+    }
+
     fun send(prompt: String) {
         val trimmed = prompt.trim()
-        if (trimmed.isEmpty() || _state.value.busy) return
+        if (trimmed.isEmpty() && _state.value.pendingAttachments.isEmpty()) return
+        if (_state.value.busy) return
+        val attachments = _state.value.pendingAttachments.toList()
         if (!LlmRuntime.hasModelOnDisk()) {
             _state.value = _state.value.copy(modelReady = false)
             return
         }
 
-        val newMessages = _state.value.messages + Message(Role.User, trimmed)
+        val newMessages = _state.value.messages + Message(Role.User, trimmed, attachments)
         _state.value = _state.value.copy(
             messages = newMessages + Message(Role.Assistant, "", inProgress = true),
             busy = true,
             error = null,
+            pendingAttachments = emptyList(),
         )
 
         currentJob = viewModelScope.launch(Dispatchers.IO) {
@@ -81,7 +136,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 ).also { session = it }
 
                 val builder = StringBuilder()
-                s.stream(trimmed).collect { chunk ->
+                s.stream(trimmed, attachments).collect { chunk ->
                     builder.append(chunk)
                     val msgs = _state.value.messages.toMutableList()
                     val lastIdx = msgs.lastIndex
@@ -151,4 +206,36 @@ data class ChatUiState(
     val busy: Boolean = false,
     val modelReady: Boolean = false,
     val error: String? = null,
+    val pendingAttachments: List<Attachment> = emptyList(),
+    val isRecording: Boolean = false,
 )
+
+fun copyToCache(context: Context, uri: Uri, type: Attachment.Type, originalName: String = ""): String? {
+    val dir = File(context.cacheDir, AttachmentUtils.ATTACHMENTS_DIR)
+    dir.mkdirs()
+    val ext = when (type) {
+        Attachment.Type.IMAGE -> "jpg"
+        Attachment.Type.AUDIO -> "wav"
+        Attachment.Type.DOCUMENT -> originalName.substringAfterLast('.', "bin")
+    }
+    val dest = File(dir, AttachmentUtils.generateFilename(type, ext))
+    return try {
+        context.contentResolver.openInputStream(uri)?.use { input ->
+            dest.outputStream().use { output -> input.copyTo(output) }
+        }
+        dest.absolutePath
+    } catch (_: Throwable) {
+        null
+    }
+}
+
+fun getFileName(context: Context, uri: Uri): String {
+    val cursor = context.contentResolver.query(uri, null, null, null, null)
+    cursor?.use {
+        if (it.moveToFirst()) {
+            val idx = it.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+            if (idx >= 0) return it.getString(idx)
+        }
+    }
+    return "document"
+}
