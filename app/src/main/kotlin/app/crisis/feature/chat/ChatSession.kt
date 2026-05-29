@@ -1,5 +1,6 @@
 package app.crisis.feature.chat
 
+import com.google.ai.edge.litertlm.Content
 import com.google.ai.edge.litertlm.Contents
 import com.google.ai.edge.litertlm.Conversation
 import com.google.ai.edge.litertlm.ConversationConfig
@@ -7,6 +8,23 @@ import com.google.ai.edge.litertlm.Engine
 import com.google.ai.edge.litertlm.SamplerConfig
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
+
+data class ContentPart(val type: String, val value: String)
+
+fun buildMultimodalContents(text: String, attachments: List<Attachment>): List<ContentPart> {
+    val parts = mutableListOf<ContentPart>()
+    for (att in attachments) {
+        when (att) {
+            is Attachment.Image -> parts.add(ContentPart("image", att.path))
+            is Attachment.Audio -> parts.add(ContentPart("audio", att.path))
+            is Attachment.Document -> parts.add(ContentPart("image", att.path))
+        }
+    }
+    if (text.isNotBlank()) {
+        parts.add(ContentPart("text", text))
+    }
+    return parts
+}
 
 /**
  * Wraps a LiteRT-LM [Conversation] and exposes streaming partial-token output
@@ -44,12 +62,28 @@ class ChatSession(
     )
 
     /** Stream a model response for [userPrompt]. Emits incremental partial tokens. */
-    fun stream(userPrompt: String): Flow<String> = flow {
+    fun stream(userPrompt: String, attachments: List<Attachment> = emptyList()): Flow<String> = flow {
         val filter = ReasoningChannelFilter()
-        conversation.sendMessageAsync(userPrompt).collect { message ->
-            val partial = message.toString()
-            val visible = filter.feed(partial)
-            if (visible.isNotEmpty()) emit(visible)
+        if (attachments.isEmpty()) {
+            conversation.sendMessageAsync(userPrompt).collect { message ->
+                val partial = message.toString()
+                val visible = filter.feed(partial)
+                if (visible.isNotEmpty()) emit(visible)
+            }
+        } else {
+            val parts = buildMultimodalContents(userPrompt, attachments)
+            val contentList = parts.map { part ->
+                when (part.type) {
+                    "image" -> Content.ImageFile(part.value)
+                    "audio" -> Content.AudioFile(part.value)
+                    else -> Content.Text(part.value)
+                }
+            }
+            conversation.sendMessageAsync(Contents.of(*contentList.toTypedArray())).collect { message ->
+                val partial = message.toString()
+                val visible = filter.feed(partial)
+                if (visible.isNotEmpty()) emit(visible)
+            }
         }
     }
 
