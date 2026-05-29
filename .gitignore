@@ -1,0 +1,27 @@
+*.iml
+.gradle/
+local.properties
+.idea/
+.DS_Store
+Thumbs.db
+Desktop.ini
+build/
+captures/
+.externalNativeBuild/
+.cxx/
+*.apk
+*.aab
+*.keystore
+*.jks
+*.hprof
+*.log
+
+# Dev screenshots and logs
+/*.png
+/*.txt
+build-log.txt
+connected-test-log.txt
+final-verification.txt
+
+# Kotlin compiler caches
+.kotlin/

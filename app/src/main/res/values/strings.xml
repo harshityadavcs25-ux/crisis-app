@@ -1,0 +1,85 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Crisis Companion</string>
+
+    <!-- Bottom-nav -->
+    <string name="nav_map">Map</string>
+    <string name="nav_chat">Chat</string>
+    <string name="nav_downloads">Downloads</string>
+    <string name="nav_settings">Settings</string>
+
+    <!-- Map screen -->
+    <string name="map_recenter">Center on my location</string>
+    <string name="map_no_location">Waiting for GPS…</string>
+    <string name="map_search_hint">Search a place to download</string>
+    <string name="map_search_clear">Clear search</string>
+    <string name="map_search_download">Download this region</string>
+    <string name="map_permission_needed">Location permission is needed to show your position.</string>
+
+    <!-- Chat screen -->
+    <string name="chat_input_hint">Ask the offline assistant…</string>
+    <string name="chat_send">Send</string>
+    <string name="chat_cancel">Stop</string>
+    <string name="chat_warning">The AI runs on this phone and can be wrong. For life-threatening emergencies, get a professional if you can.</string>
+    <string name="chat_low_ram_notice">Your phone has limited RAM, so the first reply can take a few minutes. Newer phones with more RAM are much faster.</string>
+    <string name="chat_no_model_title">No AI model on this device</string>
+    <string name="chat_no_model_body">Open Downloads to install the Gemma model, or sideload a .litertlm file.</string>
+    <string name="chat_open_downloads">Open Downloads</string>
+    <string name="chat_thinking">Thinking…</string>
+    <string name="chat_example_water">How do I purify water?</string>
+    <string name="chat_example_bleeding">First aid for heavy bleeding</string>
+    <string name="chat_example_radiation">Signs of radiation sickness</string>
+    <string name="chat_examples_title">Try asking</string>
+
+    <!-- Downloads screen -->
+    <string name="downloads_model_title">AI model (Gemma 4)</string>
+    <string name="downloads_model_status_missing">Not installed</string>
+    <string name="downloads_model_status_downloading">Downloading</string>
+    <string name="downloads_model_status_ready">Ready</string>
+    <string name="downloads_model_download">Download</string>
+    <string name="downloads_model_sideload">Pick .litertlm file…</string>
+    <string name="downloads_model_delete">Delete model</string>
+    <string name="downloads_regions_title">Map regions</string>
+    <string name="downloads_regions_empty">No regions saved yet.</string>
+    <string name="downloads_regions_add">Add region</string>
+    <string name="downloads_regions_delete">Delete</string>
+
+    <!-- Offline maps section (search + auto-zoom) -->
+    <string name="downloads_offline_maps_title">Offline maps</string>
+    <string name="downloads_offline_maps_subtitle">Search a city or country, tap to download. Works without internet after.</string>
+    <string name="downloads_offline_maps_hint">Search city or country</string>
+    <string name="downloads_offline_maps_clear">Clear</string>
+    <string name="downloads_offline_maps_download">Download</string>
+    <string name="downloads_offline_maps_too_short">Type at least 3 letters.</string>
+    <string name="downloads_offline_maps_no_results">No matching place. Try a different name.</string>
+    <string name="downloads_offline_maps_existing">Already downloaded</string>
+    <string name="downloads_size_warning">Downloads are large. Use Wi-Fi.</string>
+
+    <!-- Settings screen -->
+    <string name="settings_appearance">Appearance</string>
+    <string name="settings_power_save">Power saver (CPU inference instead of GPU)</string>
+    <string name="settings_llm">AI model parameters</string>
+    <string name="settings_temperature">Temperature</string>
+    <string name="settings_top_k">Top-K</string>
+    <string name="settings_top_p">Top-P</string>
+    <string name="settings_about">About</string>
+    <string name="settings_about_body">Crisis Companion is a self-contained offline app: it works with no internet once the AI model and at least one map region are installed.\n\nNothing you say to the AI leaves this device.</string>
+
+    <!-- Foreground notification -->
+    <string name="notif_channel_downloads">Downloads</string>
+    <string name="notif_downloads_running">Downloading…</string>
+
+    <!-- Onboarding -->
+    <string name="onb_welcome_title">For when the network goes down.</string>
+    <string name="onb_welcome_body">Crisis Companion runs entirely on your phone. Set it up once on Wi-Fi and it keeps working through outages.</string>
+    <string name="onb_size_title">Heads up: this is big.</string>
+    <string name="onb_size_body">The AI model (Gemma 4 E2B) is around 1.9 GB. Each country of map data is around 200 MB. Connect to Wi-Fi before continuing.</string>
+    <string name="onb_perms_title">A couple of permissions</string>
+    <string name="onb_perms_body">Location is used only to show your dot on the offline map. Notifications are used only to show download progress.</string>
+    <string name="onb_notifications_title">Notifications</string>
+    <string name="onb_get_started">Get started</string>
+    <string name="onb_continue">Continue</string>
+    <string name="onb_grant_location">Grant location</string>
+    <string name="onb_grant_notifications">Grant notifications</string>
+    <string name="onb_skip">Skip</string>
+</resources>
