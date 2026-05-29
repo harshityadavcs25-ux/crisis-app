@@ -86,6 +86,8 @@ object LlmRuntime {
             val cfg = EngineConfig(
                 modelPath = file.absolutePath,
                 backend = if (effectivePreferGpu) Backend.GPU() else Backend.CPU(),
+                visionBackend = if (effectivePreferGpu) Backend.GPU() else Backend.CPU(),
+                audioBackend = Backend.CPU(),
                 cacheDir = appContext.cacheDir.absolutePath,
             )
             val e = Engine(cfg)
@@ -108,6 +110,8 @@ object LlmRuntime {
             val cfg = EngineConfig(
                 modelPath = file.absolutePath,
                 backend = Backend.CPU(),
+                visionBackend = Backend.CPU(),
+                audioBackend = Backend.CPU(),
                 cacheDir = appContext.cacheDir.absolutePath,
             )
             val e = Engine(cfg)
