@@ -82,4 +82,21 @@
     <string name="onb_grant_location">Grant location</string>
     <string name="onb_grant_notifications">Grant notifications</string>
     <string name="onb_skip">Skip</string>
+
+    <!-- Multimodal chat -->
+    <string name="attach_camera">Take photo</string>
+    <string name="attach_gallery">Pick from gallery</string>
+    <string name="attach_voice">Record voice</string>
+    <string name="attach_document">Attach file</string>
+    <string name="attach_remove">Remove attachment</string>
+    <string name="attach_limit_reached">Maximum 5 attachments per message</string>
+    <string name="attach_file_too_large">File too large (max 10 MB)</string>
+    <string name="attach_unsupported">Unsupported file type</string>
+    <string name="attach_read_error">Could not read file</string>
+    <string name="voice_recording">Recording…</string>
+    <string name="voice_cancel">Cancel</string>
+    <string name="voice_send">Attach</string>
+    <string name="voice_permission_needed">Microphone permission is needed to record voice notes.</string>
+    <string name="pdf_page_limit">Only the first 5 pages will be sent to the AI.</string>
+    <string name="pdf_page_limit_continue">Continue</string>
 </resources>

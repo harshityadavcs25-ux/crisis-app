@@ -1,7 +1,16 @@
 package app.crisis.feature.chat
 
+import android.Manifest
 import android.app.ActivityManager
 import android.content.Context
+import android.content.pm.PackageManager
+import android.graphics.BitmapFactory
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,6 +19,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -17,6 +27,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -36,13 +47,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.crisis.R
+import java.io.File
 
 /** Threshold in MB. Below this we warn the user that responses will be very slow. */
 private const val LOW_RAM_THRESHOLD_MB = 4_000L
@@ -63,6 +80,52 @@ fun ChatScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val lowRam = remember { isLowRamDevice(context) }
+
+    // Camera
+    val cameraUri = remember { mutableStateOf<Uri?>(null) }
+    val cameraLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.TakePicture(),
+    ) { success ->
+        if (success) cameraUri.value?.let { uri ->
+            val dir = File(context.cacheDir, AttachmentUtils.ATTACHMENTS_DIR)
+            val file = dir.listFiles()?.maxByOrNull { it.lastModified() }
+            file?.let { viewModel.addAttachment(Attachment.Image(uri, it.absolutePath)) }
+        }
+    }
+
+    // Gallery
+    val galleryLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickVisualMedia(),
+    ) { uri ->
+        uri?.let {
+            val path = copyToCache(context, it, Attachment.Type.IMAGE)
+            if (path != null) viewModel.addAttachment(Attachment.Image(it, path))
+        }
+    }
+
+    // Document
+    val docLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        uri?.let {
+            val name = getFileName(context, it)
+            val path = copyToCache(context, it, Attachment.Type.DOCUMENT, name)
+            if (path != null) {
+                val size = File(path).length()
+                viewModel.addAttachment(Attachment.Document(it, path, name, size))
+            }
+        }
+    }
+
+    // Audio permission
+    val audioPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) viewModel.startRecording()
+    }
+
+    // Image viewer state
+    var viewingImage by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) { viewModel.refreshModelPresence() }
 
@@ -115,7 +178,9 @@ fun ChatScreen(
                     contentPadding = PaddingValues(12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    items(state.messages) { msg -> MessageBubble(msg) }
+                    items(state.messages) { msg ->
+                        MessageBubble(msg, onImageClick = { viewingImage = it })
+                    }
                 }
             }
         }
@@ -130,11 +195,54 @@ fun ChatScreen(
             }
         }
 
-        ChatInput(
-            busy = state.busy,
-            onSend = { viewModel.send(it) },
-            onCancel = { viewModel.cancel() },
-        )
+        if (state.isRecording) {
+            val recState by viewModel.recordingState.collectAsStateWithLifecycle()
+            val elapsed = (recState as? RecordingState.Recording)?.elapsedMs ?: 0L
+            VoiceRecordingPanel(
+                elapsedMs = elapsed,
+                onCancel = { viewModel.cancelRecording() },
+                onSend = { viewModel.stopRecording() },
+            )
+        } else {
+            Column {
+                AttachmentPreviewStrip(
+                    attachments = state.pendingAttachments,
+                    onRemove = { viewModel.removeAttachment(it) },
+                )
+                ChatInput(
+                    busy = state.busy,
+                    hasAttachments = state.pendingAttachments.isNotEmpty(),
+                    onSend = { viewModel.send(it) },
+                    onCancel = { viewModel.cancel() },
+                )
+                AttachmentBar(
+                    onCameraClick = {
+                        val dir = File(context.cacheDir, AttachmentUtils.ATTACHMENTS_DIR).also { it.mkdirs() }
+                        val file = File(dir, AttachmentUtils.generateFilename(Attachment.Type.IMAGE))
+                        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+                        cameraUri.value = uri
+                        cameraLauncher.launch(uri)
+                    },
+                    onGalleryClick = {
+                        galleryLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                    },
+                    onVoiceClick = {
+                        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                            viewModel.startRecording()
+                        } else {
+                            audioPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                        }
+                    },
+                    onDocumentClick = {
+                        docLauncher.launch(arrayOf("application/pdf", "text/*"))
+                    },
+                )
+            }
+        }
+    }
+
+    viewingImage?.let { path ->
+        ImageViewer(path = path, onDismiss = { viewingImage = null })
     }
 }
 
@@ -188,7 +296,7 @@ private fun ExamplesPane(onPick: (String) -> Unit) {
 }
 
 @Composable
-private fun MessageBubble(message: Message) {
+private fun MessageBubble(message: Message, onImageClick: (String) -> Unit = {}) {
     val isUser = message.role == Role.User
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -208,18 +316,57 @@ private fun MessageBubble(message: Message) {
                     MaterialTheme.colorScheme.surfaceVariant,
             ),
         ) {
-            val display = if (message.inProgress && message.text.isEmpty())
-                stringResource(R.string.chat_thinking)
-            else
-                message.text
-            Text(
-                text = display,
-                modifier = Modifier.padding(12.dp),
-                color = if (isUser)
-                    MaterialTheme.colorScheme.onPrimaryContainer
+            Column(modifier = Modifier.padding(8.dp)) {
+                message.attachments.forEach { att ->
+                    when (att) {
+                        is Attachment.Image -> {
+                            val bmp = remember(att.path) {
+                                BitmapFactory.decodeFile(att.path)?.asImageBitmap()
+                            }
+                            bmp?.let {
+                                Image(
+                                    bitmap = it,
+                                    contentDescription = null,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable { onImageClick(att.path) },
+                                    contentScale = ContentScale.FillWidth,
+                                )
+                            }
+                        }
+                        is Attachment.Audio -> {
+                            AudioPlayerBar(path = att.path, durationMs = att.durationMs)
+                        }
+                        is Attachment.Document -> {
+                            Surface(
+                                shape = RoundedCornerShape(4.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                modifier = Modifier.padding(vertical = 4.dp),
+                            ) {
+                                Row(modifier = Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Default.AttachFile, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Text(att.name, modifier = Modifier.padding(start = 4.dp), style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
+                        }
+                    }
+                }
+                val display = if (message.inProgress && message.text.isEmpty())
+                    stringResource(R.string.chat_thinking)
                 else
-                    MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+                    message.text
+                if (display.isNotEmpty()) {
+                    Text(
+                        text = display,
+                        modifier = Modifier.padding(top = if (message.attachments.isNotEmpty()) 4.dp else 0.dp),
+                        color = if (isUser)
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        else
+                            MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
         }
     }
 }
@@ -227,6 +374,7 @@ private fun MessageBubble(message: Message) {
 @Composable
 private fun ChatInput(
     busy: Boolean,
+    hasAttachments: Boolean = false,
     onSend: (String) -> Unit,
     onCancel: () -> Unit,
 ) {
@@ -253,7 +401,7 @@ private fun ChatInput(
         } else {
             IconButton(
                 onClick = {
-                    if (text.isNotBlank()) {
+                    if (text.isNotBlank() || hasAttachments) {
                         onSend(text)
                         text = ""
                     }
