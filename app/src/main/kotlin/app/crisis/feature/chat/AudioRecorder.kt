@@ -8,6 +8,7 @@ import android.media.MediaRecorder
 import androidx.annotation.RequiresPermission
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -15,6 +16,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
 import java.io.RandomAccessFile
@@ -66,32 +68,42 @@ class AudioRecorder(private val context: Context) {
             return@coroutineScope
         }
         recorder = record
-        record.startRecording()
+        try {
+            record.startRecording()
+        } catch (e: Exception) {
+            record.release()
+            recorder = null
+            _state.value = RecordingState.Error("Microphone occupied or unavailable")
+            return@coroutineScope
+        }
 
         val startTime = System.currentTimeMillis()
         _state.value = RecordingState.Recording(0L)
 
         recordingJob = launch(Dispatchers.IO) {
-            FileOutputStream(file).use { fos ->
-                fos.write(ByteArray(44))
-                val buffer = ByteArray(bufferSize)
-                var totalBytes = 0L
+            try {
+                FileOutputStream(file).use { fos ->
+                    fos.write(ByteArray(44))
+                    val buffer = ByteArray(bufferSize)
 
-                while (isActive) {
-                    val elapsed = System.currentTimeMillis() - startTime
-                    if (elapsed >= AttachmentUtils.MAX_AUDIO_DURATION_MS) break
+                    while (isActive) {
+                        val elapsed = System.currentTimeMillis() - startTime
+                        if (elapsed >= AttachmentUtils.MAX_AUDIO_DURATION_MS) break
 
-                    val read = record.read(buffer, 0, buffer.size)
-                    if (read > 0) {
-                        fos.write(buffer, 0, read)
-                        totalBytes += read
+                        val read = record.read(buffer, 0, buffer.size)
+                        if (read > 0) {
+                            fos.write(buffer, 0, read)
+                        }
+                        _state.value = RecordingState.Recording(elapsed)
                     }
-                    _state.value = RecordingState.Recording(elapsed)
+                }
+            } finally {
+                withContext(NonCancellable) {
+                    finalizeWavHeader(file)
+                    val duration = System.currentTimeMillis() - startTime
+                    _state.value = RecordingState.Done(file.absolutePath, duration)
                 }
             }
-            finalizeWavHeader(file)
-            val duration = System.currentTimeMillis() - startTime
-            _state.value = RecordingState.Done(file.absolutePath, duration)
         }
 
         launch {

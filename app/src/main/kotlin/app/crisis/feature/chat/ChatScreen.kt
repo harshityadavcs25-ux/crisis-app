@@ -45,6 +45,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.ImageBitmap
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -320,8 +323,13 @@ private fun MessageBubble(message: Message, onImageClick: (String) -> Unit = {})
                 message.attachments.forEach { att ->
                     when (att) {
                         is Attachment.Image -> {
-                            val bmp = remember(att.path) {
-                                BitmapFactory.decodeFile(att.path)?.asImageBitmap()
+                            var bmp by remember(att.path) { mutableStateOf<ImageBitmap?>(null) }
+                            LaunchedEffect(att.path) {
+                                bmp = withContext(Dispatchers.IO) {
+                                    runCatching {
+                                        BitmapFactory.decodeFile(att.path)?.asImageBitmap()
+                                    }.getOrNull()
+                                }
                             }
                             bmp?.let {
                                 Image(

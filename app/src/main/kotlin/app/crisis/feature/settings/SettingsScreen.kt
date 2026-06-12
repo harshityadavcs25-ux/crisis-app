@@ -28,31 +28,22 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.crisis.R
 import app.crisis.data.Settings
-import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 class SettingsViewModel(app: Application) : AndroidViewModel(app) {
     private val settings = Settings(app)
 
-    val powerSaver: StateFlow<Boolean> get() = _powerSaver
-    val temperature: StateFlow<Float> get() = _temperature
-    val topK: StateFlow<Int> get() = _topK
-    val topP: StateFlow<Float> get() = _topP
-
-    private val _powerSaver = MutableStateFlow(false)
-    private val _temperature = MutableStateFlow(0.6f)
-    private val _topK = MutableStateFlow(40)
-    private val _topP = MutableStateFlow(0.95f)
-
-    init {
-        viewModelScope.launch {
-            settings.powerSaver.collect { _powerSaver.value = it }
-        }
-        viewModelScope.launch { settings.temperature.collect { _temperature.value = it } }
-        viewModelScope.launch { settings.topK.collect { _topK.value = it } }
-        viewModelScope.launch { settings.topP.collect { _topP.value = it } }
-    }
+    val powerSaver = settings.powerSaver
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+    val temperature = settings.temperature
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0.6f)
+    val topK = settings.topK
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 40)
+    val topP = settings.topP
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0.95f)
 
     fun setPowerSaver(v: Boolean) { viewModelScope.launch { settings.setPowerSaver(v) } }
     fun setTemperature(v: Float) { viewModelScope.launch { settings.setTemperature(v) } }

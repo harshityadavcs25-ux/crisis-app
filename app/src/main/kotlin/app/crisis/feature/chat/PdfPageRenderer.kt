@@ -21,27 +21,37 @@ object PdfPageRenderer {
         val paths = mutableListOf<String>()
 
         val fd = ParcelFileDescriptor.open(pdfFile, ParcelFileDescriptor.MODE_READ_ONLY)
-        val renderer = PdfRenderer(fd)
-        val pageCount = clampPageCount(renderer.pageCount)
-
-        for (i in 0 until pageCount) {
-            val page = renderer.openPage(i)
-            val scale = AttachmentUtils.MAX_IMAGE_DIMENSION.toFloat() / maxOf(page.width, page.height)
-            val width = (page.width * scale).toInt().coerceAtMost(AttachmentUtils.MAX_IMAGE_DIMENSION)
-            val height = (page.height * scale).toInt().coerceAtMost(AttachmentUtils.MAX_IMAGE_DIMENSION)
-            val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-            page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-            page.close()
-
-            val outFile = File(dir, generatePageFilename(baseName, i))
-            FileOutputStream(outFile).use { fos ->
-                bitmap.compress(Bitmap.CompressFormat.JPEG, 85, fos)
+        try {
+            val renderer = PdfRenderer(fd)
+            try {
+                val pageCount = clampPageCount(renderer.pageCount)
+                for (i in 0 until pageCount) {
+                    val page = renderer.openPage(i)
+                    try {
+                        val scale = AttachmentUtils.MAX_IMAGE_DIMENSION.toFloat() / maxOf(page.width, page.height)
+                        val width = (page.width * scale).toInt().coerceAtMost(AttachmentUtils.MAX_IMAGE_DIMENSION)
+                        val height = (page.height * scale).toInt().coerceAtMost(AttachmentUtils.MAX_IMAGE_DIMENSION)
+                        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+                        try {
+                            page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                            val outFile = File(dir, generatePageFilename(baseName, i))
+                            FileOutputStream(outFile).use { fos ->
+                                bitmap.compress(Bitmap.CompressFormat.JPEG, 85, fos)
+                            }
+                            paths.add(outFile.absolutePath)
+                        } finally {
+                            bitmap.recycle()
+                        }
+                    } finally {
+                        page.close()
+                    }
+                }
+            } finally {
+                renderer.close()
             }
-            bitmap.recycle()
-            paths.add(outFile.absolutePath)
+        } finally {
+            fd.close()
         }
-        renderer.close()
-        fd.close()
         return paths
     }
 }

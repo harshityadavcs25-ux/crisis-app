@@ -26,13 +26,16 @@ import kotlinx.coroutines.delay
 
 @Composable
 fun AudioPlayerBar(path: String, durationMs: Long) {
-    var playing by remember { mutableStateOf(false) }
-    var progress by remember { mutableFloatStateOf(0f) }
-    val player = remember { MediaPlayer() }
+    var playing by remember(path) { mutableStateOf(false) }
+    var progress by remember(path) { mutableFloatStateOf(0f) }
+    val player = remember(path) {
+        MediaPlayer().apply {
+            setDataSource(path)
+            prepare()
+        }
+    }
 
-    DisposableEffect(path) {
-        player.setDataSource(path)
-        player.prepare()
+    DisposableEffect(player) {
         player.setOnCompletionListener {
             playing = false
             progress = 0f

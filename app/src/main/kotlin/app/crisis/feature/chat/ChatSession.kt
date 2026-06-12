@@ -22,8 +22,6 @@ fun buildMultimodalContents(text: String, attachments: List<Attachment>): List<C
                 if (ext == "txt" || ext == "md") {
                     val text = java.io.File(att.path).readText()
                     parts.add(ContentPart("text", text))
-                } else {
-                    parts.add(ContentPart("image", att.path))
                 }
             }
         }

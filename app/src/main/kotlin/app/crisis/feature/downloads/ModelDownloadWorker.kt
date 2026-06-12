@@ -94,7 +94,7 @@ class ModelDownloadWorker(appContext: Context, params: WorkerParameters) :
                     else if (isResumed) resumeFrom + contentLength
                     else contentLength
 
-        var written = resumeFrom
+        var written = if (isResumed) resumeFrom else 0L
         var lastReported = 0L
         suspend fun report() {
             // Throttle setProgress calls to ~once every 256 KB so we don't flood WorkManager.
