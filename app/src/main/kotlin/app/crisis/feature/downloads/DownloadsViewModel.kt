@@ -20,6 +20,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import org.maplibre.android.geometry.LatLngBounds
 import org.maplibre.android.offline.OfflineManager
@@ -33,7 +34,12 @@ class DownloadsViewModel(app: Application) : AndroidViewModel(app) {
     private val _state = MutableStateFlow(initialState())
     val state: StateFlow<DownloadsUiState> = _state.asStateFlow()
 
-    init { observeWork(); refreshRegions() }
+    init {
+        // Uncap MapLibre's arbitrary default 6000 offline tile download limit.
+        OfflineManager.getInstance(getApplication()).setOfflineMapboxTileCountLimit(Long.MAX_VALUE)
+        observeWork()
+        refreshRegions()
+    }
 
     private fun initialState(): DownloadsUiState {
         val modelFile = Storage.defaultModelFile(getApplication())
@@ -120,12 +126,55 @@ class DownloadsViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    data class ParsedMetadata(
+        val name: String,
+        val type: String,
+        val code: String?,
+        val parentCode: String?,
+        val zoomRange: String?
+    )
+
+    private fun parseMetadata(region: OfflineRegion): ParsedMetadata {
+        val raw = runCatching { String(region.metadata, Charsets.UTF_8) }.getOrDefault("")
+        if (raw.startsWith("{") && raw.endsWith("}")) {
+            runCatching {
+                val obj = org.json.JSONObject(raw)
+                return ParsedMetadata(
+                    name = obj.getString("name"),
+                    type = obj.optString("type", "custom"),
+                    code = obj.optString("code").takeIf { it.isNotEmpty() },
+                    parentCode = obj.optString("parent").takeIf { it.isNotEmpty() },
+                    zoomRange = obj.optString("zoom").takeIf { it.isNotEmpty() }
+                )
+            }.onFailure {
+                android.util.Log.e("DownloadsViewModel", "Error parsing metadata JSON", it)
+            }
+        }
+        val fallbackName = raw.ifBlank { "Region #${region.id}" }
+        return ParsedMetadata(
+            name = fallbackName,
+            type = "custom",
+            code = null,
+            parentCode = null,
+            zoomRange = null
+        )
+    }
+
     fun refreshRegions() {
         OfflineManager.getInstance(getApplication()).listOfflineRegions(object :
             OfflineManager.ListOfflineRegionsCallback {
             override fun onList(offlineRegions: Array<OfflineRegion>?) {
                 val list = offlineRegions?.map { region ->
-                    RegionRow(id = region.id, name = nameOf(region), bytes = 0L)
+                    val meta = parseMetadata(region)
+                    RegionRow(
+                        id = region.id,
+                        name = meta.name,
+                        bytes = 0L,
+                        type = meta.type,
+                        code = meta.code,
+                        parentCode = meta.parentCode,
+                        zoomRange = meta.zoomRange
+                    )
                 } ?: emptyList()
                 _state.value = _state.value.copy(regions = list)
                 offlineRegions?.forEach { r ->
@@ -161,19 +210,6 @@ class DownloadsViewModel(app: Application) : AndroidViewModel(app) {
         _state.value = _state.value.copy(regions = updated)
     }
 
-    /** Copy the offline raster style asset to app files/ and return a file:// URI. */
-    private fun ensureOfflineStyleUri(ctx: Context): String {
-        val outFile = File(ctx.filesDir, "offline-raster.json")
-        if (!outFile.exists()) {
-            ctx.assets.open("styles/offline-raster.json").use { input ->
-                outFile.outputStream().use { output ->
-                    input.copyTo(output)
-                }
-            }
-        }
-        return outFile.toURI().toString()
-    }
-
     fun addRegion(
         name: String,
         bounds: LatLngBounds,
@@ -181,12 +217,15 @@ class DownloadsViewModel(app: Application) : AndroidViewModel(app) {
         maxZoom: Double,
         estimatedTiles: Long = 0L,
         estimatedBytes: Long = 0L,
+        type: String = "custom",
+        code: String? = null,
+        parentCode: String? = null,
     ) {
         val ctx = getApplication<Application>()
         // Use a local file URI for the raster-only style. MapLibre's OfflineManager
         // fails to parse asset:// URLs ("Unable to parse resourceUrl") on some builds,
         // so we copy the asset to app storage and reference it via file://.
-        val styleUri = ensureOfflineStyleUri(ctx)
+        val styleUri = Storage.ensureOfflineStyleUri(ctx)
         val def = OfflineTilePyramidRegionDefinition(
             styleUri,
             bounds,
@@ -194,7 +233,14 @@ class DownloadsViewModel(app: Application) : AndroidViewModel(app) {
             maxZoom,
             ctx.resources.displayMetrics.density,
         )
-        val metadata = name.toByteArray(Charsets.UTF_8)
+        val metadataObj = org.json.JSONObject().apply {
+            put("name", name)
+            put("type", type)
+            if (code != null) put("code", code)
+            if (parentCode != null) put("parent", parentCode)
+            put("zoom", "${minZoom.toInt()}-${maxZoom.toInt()}")
+        }
+        val metadata = metadataObj.toString().toByteArray(Charsets.UTF_8)
         DownloadService.start(ctx, "Downloading region: $name")
         OfflineManager.getInstance(ctx).createOfflineRegion(def, metadata,
             object : OfflineManager.CreateOfflineRegionCallback {
@@ -210,11 +256,14 @@ class DownloadsViewModel(app: Application) : AndroidViewModel(app) {
                         estimatedTiles = estimatedTiles,
                         estimatedBytes = estimatedBytes,
                         isDownloading = true,
+                        type = type,
+                        code = code,
+                        parentCode = parentCode,
+                        zoomRange = "${minZoom.toInt()}-${maxZoom.toInt()}"
                     )
                     _state.value = _state.value.copy(
                         regions = _state.value.regions + seedRow,
                     )
-                    offlineRegion.setDownloadState(OfflineRegion.STATE_ACTIVE)
                     offlineRegion.setObserver(object : OfflineRegion.OfflineRegionObserver {
                         override fun onStatusChanged(status: OfflineRegionStatus) {
                             // Push every progress tick into the row so the bar moves.
@@ -235,6 +284,7 @@ class DownloadsViewModel(app: Application) : AndroidViewModel(app) {
                             )
                         }
                     })
+                    offlineRegion.setDownloadState(OfflineRegion.STATE_ACTIVE)
                 }
                 override fun onError(error: String) {
                     DownloadService.stop(ctx)
@@ -262,38 +312,39 @@ class DownloadsViewModel(app: Application) : AndroidViewModel(app) {
         })
     }
 
-    private fun nameOf(region: OfflineRegion): String =
-        runCatching { String(region.metadata, Charsets.UTF_8) }.getOrDefault("Region #${region.id}")
+
 
     private fun observeWork() {
-        WorkManager.getInstance(getApplication())
-            .getWorkInfosForUniqueWorkLiveData(ModelDownloadWorker.UNIQUE)
-            .observeForever { infos ->
-                val info = infos?.firstOrNull() ?: return@observeForever
-                _state.value = when (info.state) {
-                    WorkInfo.State.RUNNING, WorkInfo.State.ENQUEUED -> {
-                        val downloaded = info.progress.getLong(ModelDownloadWorker.KEY_BYTES_DOWNLOADED, 0L)
-                        val total = info.progress.getLong(ModelDownloadWorker.KEY_BYTES_TOTAL, -1L)
-                        _state.value.copy(modelStatus = ModelStatus.Downloading(downloaded, total))
+        viewModelScope.launch {
+            WorkManager.getInstance(getApplication())
+                .getWorkInfosForUniqueWorkFlow(ModelDownloadWorker.UNIQUE)
+                .collect { infos ->
+                    val info = infos.firstOrNull() ?: return@collect
+                    _state.value = when (info.state) {
+                        WorkInfo.State.RUNNING, WorkInfo.State.ENQUEUED -> {
+                            val downloaded = info.progress.getLong(ModelDownloadWorker.KEY_BYTES_DOWNLOADED, 0L)
+                            val total = info.progress.getLong(ModelDownloadWorker.KEY_BYTES_TOTAL, -1L)
+                            _state.value.copy(modelStatus = ModelStatus.Downloading(downloaded, total))
+                        }
+                        WorkInfo.State.SUCCEEDED -> {
+                            val f = Storage.defaultModelFile(getApplication())
+                            _state.value.copy(
+                                modelStatus = if (f.exists()) ModelStatus.Ready(f.length())
+                                              else ModelStatus.Missing,
+                                modelError = null,
+                            )
+                        }
+                        WorkInfo.State.FAILED ->
+                            _state.value.copy(
+                                modelStatus = ModelStatus.Missing,
+                                modelError = info.outputData.getString(ModelDownloadWorker.KEY_ERROR)
+                                    ?: "Download failed",
+                            )
+                        WorkInfo.State.CANCELLED, WorkInfo.State.BLOCKED ->
+                            _state.value.copy(modelStatus = ModelStatus.Missing)
                     }
-                    WorkInfo.State.SUCCEEDED -> {
-                        val f = Storage.defaultModelFile(getApplication())
-                        _state.value.copy(
-                            modelStatus = if (f.exists()) ModelStatus.Ready(f.length())
-                                          else ModelStatus.Missing,
-                            modelError = null,
-                        )
-                    }
-                    WorkInfo.State.FAILED ->
-                        _state.value.copy(
-                            modelStatus = ModelStatus.Missing,
-                            modelError = info.outputData.getString(ModelDownloadWorker.KEY_ERROR)
-                                ?: "Download failed",
-                        )
-                    WorkInfo.State.CANCELLED, WorkInfo.State.BLOCKED ->
-                        _state.value.copy(modelStatus = ModelStatus.Missing)
                 }
-            }
+        }
     }
 }
 
@@ -312,6 +363,10 @@ data class RegionRow(
     val estimatedTiles: Long = 0L,
     val estimatedBytes: Long = 0L,
     val isDownloading: Boolean = false,
+    val type: String = "custom",
+    val code: String? = null,
+    val parentCode: String? = null,
+    val zoomRange: String? = null,
 )
 
 data class DownloadsUiState(

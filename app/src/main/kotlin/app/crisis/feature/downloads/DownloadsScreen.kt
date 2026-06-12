@@ -2,6 +2,7 @@ package app.crisis.feature.downloads
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -11,11 +12,14 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -33,11 +37,13 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -83,8 +89,8 @@ fun DownloadsScreen(viewModel: DownloadsViewModel = viewModel()) {
 
         OfflineMapsSection(
             regions = state.regions,
-            onDownload = { name, bounds, minZoom, maxZoom, estTiles, estBytes ->
-                viewModel.addRegion(name, bounds, minZoom, maxZoom, estTiles, estBytes)
+            onDownload = { name, bounds, minZoom, maxZoom, estTiles, estBytes, type, code, parentCode ->
+                viewModel.addRegion(name, bounds, minZoom, maxZoom, estTiles, estBytes, type, code, parentCode)
             },
             onDelete = { id -> viewModel.deleteRegion(id) },
         )
@@ -178,12 +184,26 @@ private fun OfflineMapsSection(
         maxZoom: Double,
         estimatedTiles: Long,
         estimatedBytes: Long,
+        type: String,
+        code: String?,
+        parentCode: String?,
     ) -> Unit,
     onDelete: (Long) -> Unit,
 ) {
+    val context = LocalContext.current
     var query by remember { mutableStateOf("") }
     var suggestions by remember { mutableStateOf<List<GeoSuggestion>>(emptyList()) }
     var searching by remember { mutableStateOf(false) }
+
+    val expandedStates = remember { mutableStateMapOf<String, Boolean>() }
+
+    val countryMatches = remember(query) {
+        if (query.length >= 2) {
+            CountryCatalog.search(context, query)
+        } else {
+            emptyList()
+        }
+    }
 
     LaunchedEffect(query) {
         val q = query.trim()
@@ -193,7 +213,7 @@ private fun OfflineMapsSection(
             return@LaunchedEffect
         }
         searching = true
-        delay(450) // debounce — Nominatim asks for ≤1 req/sec.
+        delay(600)
         suggestions = Geocoder.search(q)
         searching = false
     }
@@ -211,7 +231,6 @@ private fun OfflineMapsSection(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
-            // Search row
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
                     imageVector = Icons.Default.Search,
@@ -241,142 +260,325 @@ private fun OfflineMapsSection(
                 }
             }
 
-            // Suggestion list with estimated size
-            if (suggestions.isNotEmpty()) {
-                Box(modifier = Modifier.heightIn(max = 320.dp)) {
-                    Column {
-                        suggestions.forEach { s ->
-                            val maxZ = TileEstimator.pickMaxZoom(
-                                north = s.boxNorth, south = s.boxSouth,
-                                east = s.boxEast, west = s.boxWest,
+            if (query.isNotEmpty()) {
+                val hasCountries = countryMatches.isNotEmpty()
+                val hasCities = suggestions.isNotEmpty()
+
+                if (hasCountries || hasCities) {
+                    Column(
+                        modifier = Modifier.heightIn(max = 350.dp).verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (hasCountries) {
+                            Text(
+                                stringResource(R.string.downloads_maps_countries_title),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(top = 4.dp, bottom = 2.dp)
                             )
-                            val est = TileEstimator.estimate(
-                                north = s.boxNorth, south = s.boxSouth,
-                                east = s.boxEast, west = s.boxWest,
-                                maxZoom = maxZ,
-                            )
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        val sw = LatLng(s.boxSouth, s.boxWest)
-                                        val ne = LatLng(s.boxNorth, s.boxEast)
-                                        val bb = LatLngBounds.Builder().include(sw).include(ne).build()
-                                        val name = s.displayName.substringBefore(',').trim()
-                                            .ifBlank { "Region" }
-                                        onDownload(
-                                            name,
-                                            bb,
-                                            0.0,
-                                            maxZ.toDouble(),
-                                            est.tileCount,
-                                            est.bytes,
-                                        )
-                                        query = ""
-                                        suggestions = emptyList()
-                                    }
-                                    .padding(vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
+                            countryMatches.forEach { country ->
+                                val maxZ = 10
+                                val est = TileEstimator.estimate(
+                                    north = country.north, south = country.south,
+                                    east = country.east, west = country.west,
+                                    maxZoom = maxZ,
+                                )
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            val sw = LatLng(country.south, country.west)
+                                            val ne = LatLng(country.north, country.east)
+                                            val bb = LatLngBounds.Builder().include(sw).include(ne).build()
+                                            onDownload(
+                                                country.name,
+                                                bb,
+                                                0.0,
+                                                maxZ.toDouble(),
+                                                est.tileCount,
+                                                est.bytes,
+                                                "country",
+                                                country.code,
+                                                null
+                                            )
+                                            query = ""
+                                            suggestions = emptyList()
+                                        }
+                                        .padding(vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
                                     Text(
-                                        s.displayName,
-                                        style = MaterialTheme.typography.bodyMedium,
+                                        getFlagEmoji(country.code),
+                                        style = MaterialTheme.typography.titleLarge,
+                                        modifier = Modifier.padding(end = 12.dp)
                                     )
-                                    Text(
-                                        "≈ ${Storage.humanSize(est.bytes)} · zoom 0-$maxZ · ${est.tileCount} tiles",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            country.name,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        Text(
+                                            "≈ ${Storage.humanSize(est.bytes)} · zoom 0-$maxZ · ${est.tileCount} tiles",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    Icon(
+                                        imageVector = Icons.Default.Download,
+                                        contentDescription = stringResource(R.string.downloads_offline_maps_download),
+                                        tint = MaterialTheme.colorScheme.primary
                                     )
                                 }
-                                Icon(
-                                    imageVector = Icons.Default.Download,
-                                    contentDescription = stringResource(R.string.downloads_offline_maps_download),
-                                    modifier = Modifier.padding(start = 8.dp),
+                            }
+                        }
+
+                        if (hasCities) {
+                            Text(
+                                stringResource(R.string.downloads_maps_cities_title),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.padding(top = 8.dp, bottom = 2.dp)
+                            )
+                            suggestions.forEach { s ->
+                                val parentCountry = regions.firstOrNull { r ->
+                                    r.type == "country" && r.code != null && run {
+                                        val c = CountryCatalog.getByCode(context, r.code)
+                                        if (c != null) {
+                                            s.lat in c.south..c.north && s.lon in c.west..c.east
+                                        } else false
+                                    }
+                                }
+
+                                val isWithinCountry = parentCountry != null
+                                val minZ = if (isWithinCountry) 11.0 else 0.0
+                                val maxZ = if (isWithinCountry) 16 else TileEstimator.pickMaxZoom(
+                                    north = s.boxNorth, south = s.boxSouth,
+                                    east = s.boxEast, west = s.boxWest,
                                 )
+                                val est = TileEstimator.estimate(
+                                    north = s.boxNorth, south = s.boxSouth,
+                                    east = s.boxEast, west = s.boxWest,
+                                    maxZoom = maxZ,
+                                )
+
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            val sw = LatLng(s.boxSouth, s.boxWest)
+                                            val ne = LatLng(s.boxNorth, s.boxEast)
+                                            val bb = LatLngBounds.Builder().include(sw).include(ne).build()
+                                            val name = s.displayName.substringBefore(',').trim().ifBlank { "City" }
+                                            onDownload(
+                                                name,
+                                                bb,
+                                                minZ,
+                                                maxZ.toDouble(),
+                                                est.tileCount,
+                                                est.bytes,
+                                                if (isWithinCountry) "city" else "custom",
+                                                null,
+                                                parentCountry?.code
+                                            )
+                                            query = ""
+                                            suggestions = emptyList()
+                                        }
+                                        .padding(vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Search,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(end = 12.dp)
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            s.displayName,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                        )
+                                        val detailText = if (isWithinCountry) {
+                                            "Street-level inside ${parentCountry.name} · ≈ ${Storage.humanSize(est.bytes)} · zoom 11-$maxZ"
+                                        } else {
+                                            "≈ ${Storage.humanSize(est.bytes)} · zoom 0-$maxZ"
+                                        }
+                                        Text(
+                                            detailText,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = if (isWithinCountry) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            fontWeight = if (isWithinCountry) FontWeight.SemiBold else FontWeight.Normal
+                                        )
+                                    }
+                                    Icon(
+                                        imageVector = Icons.Default.Download,
+                                        contentDescription = stringResource(R.string.downloads_offline_maps_download),
+                                    )
+                                }
                             }
                         }
                     }
+                } else if (query.length in 1 until 3) {
+                    Text(
+                        stringResource(R.string.downloads_offline_maps_too_short),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else if (query.length >= 3 && !searching) {
+                    Text(
+                        stringResource(R.string.downloads_offline_maps_no_results),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
-            } else if (query.length in 1 until 3) {
-                Text(
-                    stringResource(R.string.downloads_offline_maps_too_short),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            } else if (query.length >= 3 && !searching) {
-                Text(
-                    stringResource(R.string.downloads_offline_maps_no_results),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
             }
 
-            // Existing downloaded regions
             if (regions.isNotEmpty()) {
                 Text(
                     stringResource(R.string.downloads_offline_maps_existing),
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(top = 8.dp)
                 )
-                regions.forEach { row ->
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(row.name)
-                                val statusLine = when {
-                                    row.isDownloading && row.requiredTiles > 0L -> {
-                                        val done = row.completedTiles
-                                        val total = row.requiredTiles
-                                        val pct = (done.toFloat() / total).coerceIn(0f, 1f)
-                                        "Downloading · ${(pct * 100).toInt()}% · " +
-                                            "$done / $total tiles · ${Storage.humanSize(row.bytes)}"
+
+                val countries = regions.filter { it.type == "country" }
+                val citiesByParent = regions.filter { it.type == "city" }.groupBy { it.parentCode }
+                val customRegions = regions.filter { it.type == "custom" }
+
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    countries.forEach { country ->
+                        val code = country.code ?: ""
+                        val nestedCities = citiesByParent[code] ?: emptyList()
+                        val isExpanded = expandedStates[code] ?: true
+
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().clickable {
+                                    if (nestedCities.isNotEmpty()) {
+                                        expandedStates[code] = !isExpanded
                                     }
-                                    row.isDownloading && row.estimatedTiles > 0L -> {
-                                        val done = row.completedTiles
-                                        val total = row.estimatedTiles
-                                        val pct = (done.toFloat() / total).coerceIn(0f, 1f)
-                                        "Downloading · ${(pct * 100).toInt()}% · " +
-                                            "$done / $total tiles · ${Storage.humanSize(row.bytes)}"
-                                    }
-                                    row.isDownloading ->
-                                        "Downloading · ${Storage.humanSize(row.bytes)}"
-                                    else -> Storage.humanSize(row.bytes)
-                                }
+                                },
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
                                 Text(
-                                    statusLine,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    getFlagEmoji(code),
+                                    style = MaterialTheme.typography.titleLarge,
+                                    modifier = Modifier.padding(end = 8.dp)
                                 )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(
+                                            country.name,
+                                            fontWeight = FontWeight.Bold,
+                                            style = MaterialTheme.typography.bodyMedium
+                                        )
+                                        if (nestedCities.isNotEmpty()) {
+                                            IconButton(
+                                                onClick = { expandedStates[code] = !isExpanded },
+                                                modifier = Modifier.size(24.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (isExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
+                                    }
+                                    val statusLine = getStatusText(country)
+                                    Text(
+                                        "$statusLine · Overview (0-10)",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                TextButton(onClick = { onDelete(country.id) }) {
+                                    Text(stringResource(R.string.downloads_regions_delete))
+                                }
                             }
-                            TextButton(onClick = { onDelete(row.id) }) {
-                                Text(stringResource(R.string.downloads_regions_delete))
+                            if (country.isDownloading) {
+                                DownloadingProgressBar(country)
+                            }
+
+                            if (nestedCities.isNotEmpty()) {
+                                AnimatedVisibility(visible = isExpanded) {
+                                    Column(
+                                        modifier = Modifier.padding(start = 24.dp, top = 4.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        nestedCities.forEach { city ->
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                Text(
+                                                    "└─ ",
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                                                )
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        city.name,
+                                                        style = MaterialTheme.typography.bodyMedium,
+                                                        fontWeight = FontWeight.Medium
+                                                    )
+                                                    val statusLine = getStatusText(city)
+                                                    Text(
+                                                        "$statusLine · Street Level (11-16)",
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    )
+                                                }
+                                                TextButton(onClick = { onDelete(city.id) }) {
+                                                    Text(stringResource(R.string.downloads_regions_delete), style = MaterialTheme.typography.bodySmall)
+                                                }
+                                            }
+                                            if (city.isDownloading) {
+                                                DownloadingProgressBar(city, modifier = Modifier.padding(start = 28.dp))
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
-                        if (row.isDownloading) {
-                            val denom = when {
-                                row.requiredTiles > 0L -> row.requiredTiles
-                                row.estimatedTiles > 0L -> row.estimatedTiles
-                                else -> 0L
+                    }
+
+                    customRegions.forEach { region ->
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Search,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(end = 12.dp)
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        region.name,
+                                        fontWeight = FontWeight.Medium,
+                                        style = MaterialTheme.typography.bodyMedium
+                                    )
+                                    val statusLine = getStatusText(region)
+                                    Text(
+                                        statusLine,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                TextButton(onClick = { onDelete(region.id) }) {
+                                    Text(stringResource(R.string.downloads_regions_delete))
+                                }
                             }
-                            if (denom > 0L) {
-                                val pct = (row.completedTiles.toFloat() / denom)
-                                    .coerceIn(0f, 1f)
-                                LinearProgressIndicator(
-                                    progress = { pct },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(top = 4.dp),
-                                )
-                            } else {
-                                LinearProgressIndicator(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(top = 4.dp),
-                                )
+                            if (region.isDownloading) {
+                                DownloadingProgressBar(region)
                             }
                         }
                     }
@@ -384,4 +586,50 @@ private fun OfflineMapsSection(
             }
         }
     }
+}
+
+@Composable
+private fun DownloadingProgressBar(row: RegionRow, modifier: Modifier = Modifier) {
+    val denom = when {
+        row.requiredTiles > 0L -> row.requiredTiles
+        row.estimatedTiles > 0L -> row.estimatedTiles
+        else -> 0L
+    }
+    if (denom > 0L) {
+        val pct = (row.completedTiles.toFloat() / denom).coerceIn(0f, 1f)
+        LinearProgressIndicator(
+            progress = { pct },
+            modifier = modifier.fillMaxWidth().padding(top = 4.dp),
+        )
+    } else {
+        LinearProgressIndicator(
+            modifier = modifier.fillMaxWidth().padding(top = 4.dp),
+        )
+    }
+}
+
+private fun getStatusText(row: RegionRow): String {
+    return when {
+        row.isDownloading && row.requiredTiles > 0L -> {
+            val done = row.completedTiles
+            val total = row.requiredTiles
+            val pct = (done.toFloat() / total).coerceIn(0f, 1f)
+            "Downloading · ${(pct * 100).toInt()}% · $done/$total tiles · ${Storage.humanSize(row.bytes)}"
+        }
+        row.isDownloading && row.estimatedTiles > 0L -> {
+            val done = row.completedTiles
+            val total = row.estimatedTiles
+            val pct = (done.toFloat() / total).coerceIn(0f, 1f)
+            "Downloading · ${(pct * 100).toInt()}% · $done/$total tiles · ${Storage.humanSize(row.bytes)}"
+        }
+        row.isDownloading -> "Downloading · ${Storage.humanSize(row.bytes)}"
+        else -> Storage.humanSize(row.bytes)
+    }
+}
+
+private fun getFlagEmoji(countryCode: String): String {
+    if (countryCode.length != 2) return "🗺️"
+    val firstChar = Character.codePointAt(countryCode.uppercase(), 0) - 0x41 + 0x1F1E6
+    val secondChar = Character.codePointAt(countryCode.uppercase(), 1) - 0x41 + 0x1F1E6
+    return String(Character.toChars(firstChar)) + String(Character.toChars(secondChar))
 }

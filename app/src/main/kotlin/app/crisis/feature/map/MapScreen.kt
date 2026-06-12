@@ -49,6 +49,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.crisis.R
+import app.crisis.data.Storage
 import app.crisis.feature.downloads.DownloadsViewModel
 import kotlinx.coroutines.delay
 import org.maplibre.android.camera.CameraPosition
@@ -62,9 +63,6 @@ import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.Style
 
-private const val DEFAULT_STYLE =
-    "asset://styles/offline-raster.json"
-
 @Composable
 fun MapScreen(
     viewModel: MapViewModel = viewModel(),
@@ -72,6 +70,7 @@ fun MapScreen(
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val styleUri = remember(context) { Storage.ensureOfflineStyleUri(context) }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
@@ -153,7 +152,7 @@ fun MapScreen(
                 if (map == null) {
                     v.getMapAsync { libreMap ->
                         map = libreMap
-                        libreMap.setStyle(Style.Builder().fromUri(DEFAULT_STYLE)) { style ->
+                        libreMap.setStyle(Style.Builder().fromUri(styleUri)) { style ->
                             enableLocationLayer(libreMap, style, context, state.hasPermission)
                         }
                     }

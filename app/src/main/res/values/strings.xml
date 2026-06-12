@@ -99,4 +99,9 @@
     <string name="voice_permission_needed">Microphone permission is needed to record voice notes.</string>
     <string name="pdf_page_limit">Only the first 5 pages will be sent to the AI.</string>
     <string name="pdf_page_limit_continue">Continue</string>
+    <!-- Offline maps structured sections -->
+    <string name="downloads_maps_countries_title">Country Catalog (Offline)</string>
+    <string name="downloads_maps_cities_title">Search Cities &amp; Towns (Needs Internet)</string>
+    <string name="downloads_maps_street_level">Add street-level detail</string>
+    <string name="downloads_maps_street_level_hint">Search a city within downloaded countries</string>
 </resources>

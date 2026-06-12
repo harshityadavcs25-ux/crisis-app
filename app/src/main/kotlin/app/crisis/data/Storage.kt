@@ -32,4 +32,20 @@ object Storage {
         }
         return if (i == 0) "$bytes ${units[0]}" else "%.1f %s".format(v, units[i])
     }
+
+    fun ensureOfflineStyleUri(ctx: Context): String {
+        val outFile = File(ctx.filesDir, "offline-raster.json")
+        if (!outFile.exists() || outFile.length() == 0L) {
+            runCatching {
+                ctx.assets.open("styles/offline-raster.json").use { input ->
+                    outFile.outputStream().use { output ->
+                        input.copyTo(output)
+                    }
+                }
+            }.onFailure {
+                android.util.Log.e("Storage", "Error copying offline style", it)
+            }
+        }
+        return "file://" + outFile.absolutePath
+    }
 }
